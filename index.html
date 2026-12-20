@@ -201,6 +201,9 @@
   .istat{ text-align:left; display:grid; grid-template-columns:auto 1fr auto; gap:6px 12px; font-size:.85em; align-items:center; }
   .onay-kutu{ background:#fff7d6; border:3px solid #f0c94a; border-radius:18px; padding:12px; text-align:center; }
   h2{ margin:4px 0 8px; font-size:1.1em; }
+  .rozet{ font-size:.8em; background:#fff1c2; border:2px solid #f0c94a; border-radius:12px; padding:0 8px; }
+  .seviye-kutla{ font-size:1.1em; font-weight:800; color:var(--mor); animation:belir2 .4s ease-out; }
+  @keyframes belir2{ from{transform:scale(.5); opacity:0} to{transform:scale(1); opacity:1} }
   .turuncu{ background:#c2530a; }
   .emo{ font-size:calc(48px*var(--o)); line-height:1.15; display:inline-block; min-width:1.2em; text-align:center; }
   .emo-k{ font-size:30px; line-height:1; }
@@ -315,24 +318,24 @@ function varsayilanVeri(){
   return {
     stars:0, level:1, streakRight:0, streakWrong:0,
     settings:{ sound:true, sfx:true, vibrate:true, dailyMinutes:15, parentNotes:true },
-    stats:{},
-    daily:{ date:"", seconds:0, extraMinutes:0 },
-    gecmis:{}   // gün gün: {t: soru, d: ilk denemede doğru, sn: oynama süresi}
+    stats:{}, daily:{ date:"", seconds:0, extraMinutes:0 }, gecmis:{},
+    seviye:{}, son:{}, artisGunu:{}, tekrar:[]
   };
 }
 function yukle(){
   const d = varsayilanVeri();
   try{
-    const ham = localStorage.getItem(ANAHTAR);
-    if(ham){
-      const o = JSON.parse(ham) || {};
-      ["stars","level","streakRight","streakWrong"].forEach(k=>{ if(typeof o[k]==="number") d[k]=o[k]; });
-      d.settings = Object.assign(d.settings, o.settings||{});
-      d.daily = Object.assign(d.daily, o.daily||{});
-      d.stats = (o.stats && typeof o.stats==="object") ? o.stats : {};
-      d.gecmis = (o.gecmis && typeof o.gecmis==="object") ? o.gecmis : {};
-    }
-  }catch(e){ /* depolama yok: bellekte devam */ }
+    const o = JSON.parse(localStorage.getItem(ANAHTAR)||"{}")||{};
+    ["stars","level","streakRight","streakWrong"].forEach(k=>{ if(typeof o[k]==="number") d[k]=o[k]; });
+    d.settings = Object.assign(d.settings, o.settings||{});
+    d.daily = Object.assign(d.daily, o.daily||{});
+    d.stats = (o.stats && typeof o.stats==="object") ? o.stats : {};
+    d.gecmis = (o.gecmis && typeof o.gecmis==="object") ? o.gecmis : {};
+    d.seviye = (o.seviye && typeof o.seviye==="object") ? o.seviye : {};
+    d.son = (o.son && typeof o.son==="object") ? o.son : {};
+    d.artisGunu = (o.artisGunu && typeof o.artisGunu==="object") ? o.artisGunu : {};
+    d.tekrar = Array.isArray(o.tekrar) ? o.tekrar : [];
+  }catch(e){}
   d.level = Math.min(5, Math.max(1, d.level|0 || 1));
   return d;
 }
@@ -355,6 +358,48 @@ function gecmisGun(){
   }
   return S.gecmis[b];
 }
+function bugun(){ return bugunTarih(); } // yerel tarih (UTC değil)
+
+function seviyeHazirla(tur){
+  if(!(tur in S.seviye)) S.seviye[tur] = Math.min(3, Math.max(1, S.level|0 || 1));
+  if(!Array.isArray(S.son[tur])) S.son[tur] = [];
+  if(typeof S.artisGunu[tur]!=="string") S.artisGunu[tur] = "";
+}
+function seviyeOku(tur){ seviyeHazirla(tur); return S.seviye[tur]; }
+
+function seviyeGuncelle(tur, ilk){
+  seviyeHazirla(tur);
+  const arr = S.son[tur]; arr.push(ilk); if(arr.length>5) arr.shift();
+  const lvl = S.seviye[tur], simdi = bugun();
+  if(ilk && lvl<5 && S.artisGunu[tur]!==simdi){
+    const yeterli = (lvl<3 ? arr.slice(-4).filter(x=>x).length>=3 : arr.slice(-5).filter(x=>x).length>=4) && arr[arr.length-1];
+    if(yeterli){ S.seviye[tur]++; S.son[tur] = []; S.artisGunu[tur] = simdi; if(O) O.seviyeArtti = tur; }
+  } else if(!ilk && arr.length>=2 && !arr[arr.length-1] && !arr[arr.length-2]){
+    S.seviye[tur] = Math.max(1, lvl-1); S.son[tur] = [];
+  }
+}
+function ortalamaSeviye(){
+  const v = Object.keys(TURLER).map(seviyeOku).filter(x=>typeof x==="number");
+  return v.length ? (v.reduce((a,b)=>a+b,0)/v.length).toFixed(1) : "0";
+}
+function seviyeTumunuDegistir(d){
+  Object.keys(TURLER).forEach(k=>{ seviyeHazirla(k); S.seviye[k] = Math.min(5, Math.max(1, (S.seviye[k]||1)+d)); S.son[k] = []; });
+  kaydet();
+}
+
+function tekrarEkle(tur, sv, seed){
+  if(S.tekrar.some(x=>x.tur===tur && x.seed===seed)) return;
+  S.tekrar.push({tur, sv, seed, eklendi:bugun(), dogruSayisi:0, kez:0});
+  if(S.tekrar.length>30) S.tekrar.shift();
+}
+function tekrarSec(maks, mod, havuz){
+  const simdi = bugun();
+  let liste = S.tekrar.filter(x=>x.eklendi !== simdi);
+  if(mod==="plan") liste = liste.filter(x=>havuz.includes(x.tur));
+  return liste.slice(0, maks);
+}
+
+
 function gunlukLimitSn(){ return (Number(S.settings.dailyMinutes) + Number(S.daily.extraMinutes||0)) * 60; }
 function sureDoldu(){ gunKontrol(); return S.daily.seconds >= gunlukLimitSn(); }
 
@@ -1172,28 +1217,33 @@ turEkle("resimlisozel", { ikon:"🧩", ad:"Resimli düşünme", yonerge:"Hangisi
    6) OYUN AKIŞI
    ========================================================= */
 let aktifEkran = "ana";
-let O = null; // aktif oturum
+let O = null;
 function ekran(id){
   document.querySelectorAll(".ekran").forEach(e=>{ e.hidden = (e.id !== id); });
   aktifEkran = id; window.scrollTo(0,0);
   if(id!=="oyun"){ try{ speechSynthesis.cancel(); }catch(e){} }
 }
 function anaEkranGoster(){ $("#toplamYildiz").textContent = S.stars; ekran("ana"); }
-
 function oturumTurleri(havuz, adet){
   const l = [];
   while(l.length<adet){
     const t = rastgeleSec(havuz), n = l.length;
-    if(havuz.length>1 && n>=1 && l[n-1]===t) continue; // aynı tür arka arkaya gelmesin
+    if(havuz.length>1 && n>=1 && l[n-1]===t) continue;
     l.push(t);
   }
   return l;
 }
 function oturumBaslat(havuz, mod){
   if(sureDoldu()){ bittiGoster(); return; }
-  // Deneme modu: her türden birer soru, karışık sırada; zorluk oturum boyunca sabit kalır
-  const turler = mod==="deneme" ? karistir(Object.keys(TURLER)) : oturumTurleri(havuz, 10);
-  O = { havuz, mod, turler, adet: turler.length, sira:0, sonuclar:[], yildiz:0, bitti:false };
+  let liste;
+  if(mod==="deneme"){
+    liste = karistir(Object.keys(TURLER)).map(t=>({t, seed:null, tekrar:false}));
+  } else {
+    liste = oturumTurleri(havuz, 10).map(t=>({t, seed:null, tekrar:false}));
+    const tekrarlari = tekrarSec(3, mod, havuz);
+    [1,4,7].forEach((pos,i)=>{ if(tekrarlari[i]){ tekrarlari[i].kez = (tekrarlari[i].kez||0) + 1; liste[pos] = {t:tekrarlari[i].tur, sv:tekrarlari[i].sv, seed:tekrarlari[i].seed, tekrar:true}; } });
+  }
+  O = { havuz, mod, turler: liste, adet: liste.length, sira:0, sonuclar:[], yildiz:0, bitti:false };
   ekran("oyun"); soruGoster();
 }
 function ilerlemeCiz(){
@@ -1205,41 +1255,62 @@ function soruGoster(){
   $("#sonucPanel").hidden = true; $("#ipucu").hidden = true;
   const alan = $("#alan"); alan.innerHTML = ""; alan.classList.remove("panel-acik");
   ilerlemeCiz();
-  const ad = O.turler[O.sira], tur = TURLER[ad];
+  const item = O.turler[O.sira];
+  let ad = item.t; const tur0 = TURLER[ad];
+  document.querySelectorAll(".seviye-kutla").forEach(x=>x.remove());
   let donen; bekleyenAciklama = "";
-  try{ donen = tur.olustur(S.level, alan, soruBitti); }
-  catch(e){ console.error(e); alan.innerHTML = ""; O.turler[O.sira] = "oruntu"; donen = TURLER.oruntu.olustur(S.level, alan, soruBitti); }
+  const seed = item.seed || rastgeleTam(1, 0xFFFFFFFF);
+  const eski = Math.random;
+  Math.random = tohumlu(seed);
+  O.aktifSv = item.tekrar && item.sv ? item.sv : seviyeOku(ad); // tekrar sorusu ilk sorulduğu seviyede gelir
+  try{ donen = tur0.olustur(O.aktifSv, alan, soruBitti); }
+  catch(e){ console.error(e); alan.innerHTML = ""; O.turler[O.sira] = {t:"oruntu", seed:null, tekrar:false}; O.aktifSv = seviyeOku("oruntu"); donen = TURLER.oruntu.olustur(O.aktifSv, alan, soruBitti); }
+  finally{ Math.random = eski; }
+  O.aktifSeed = seed; O.seviyeArtti = null;
+  const tur = TURLER[O.turler[O.sira].t]; O.tekrarMi = !!O.turler[O.sira].tekrar;
   O.aciklama = bekleyenAciklama;
-  O.yonerge = typeof donen === "string" ? donen : TURLER[O.turler[O.sira]].yonerge;
+  O.yonerge = typeof donen === "string" ? donen : tur.yonerge;
   const y = $("#yonerge"); y.innerHTML = "";
-  y.appendChild(el("span","tur-ik", TURLER[O.turler[O.sira]].ikon)); y.appendChild(el("span","", O.yonerge));
+  y.appendChild(el("span","tur-ik", tur.ikon)); y.appendChild(el("span","", O.yonerge));
+  if(O.tekrarMi) y.appendChild(el("span","rozet","🔁"));
   konus(O.yonerge);
 }
 function soruBitti(ilk, sayilsin){
   if(!O || O.bitti) return;
   O.bitti = true;
-  const ad = O.turler[O.sira];
+  const item = O.turler[O.sira];
+  const ad = item.t, tek = O.tekrarMi;
   const st = S.stats[ad] || (S.stats[ad] = {dogru:0, deneme:0});
   st.deneme++; if(ilk) st.dogru++;
   O.sonuclar.push({tur:ad, ilk});
   const g = gecmisGun(); g.t++; if(ilk) g.d++;
-  if(sayilsin && O.mod!=="deneme"){ // zorluk: 3 doğru üst üste -> +1, 2 yanlış üst üste -> -1
-    if(ilk){ S.streakRight++; S.streakWrong = 0; if(S.streakRight>=3){ S.level = Math.min(5, S.level+1); S.streakRight = 0; } }
-    else { S.streakWrong++; S.streakRight = 0; if(S.streakWrong>=2){ S.level = Math.max(1, S.level-1); S.streakWrong = 0; } }
-  }
+  if(!ilk && !tek && O.mod!=="deneme") tekrarEkle(ad, O.aktifSv, O.aktifSeed);
+  if(tek){
+    const ti = S.tekrar.find(x=>x.tur===ad && x.seed===O.aktifSeed);
+    if(ti){
+      if(ilk){ // farklı günlerde 2 doğru gerekir; aynı gün tekrar gelmesin diye tarih yenilenir
+        if(ti.sonDogru !== bugun()){ ti.dogruSayisi++; ti.sonDogru = bugun(); }
+        ti.eklendi = bugun();
+        if(ti.dogruSayisi>=2) S.tekrar = S.tekrar.filter(x=>x!==ti);
+      } else { ti.dogruSayisi = 0; ti.eklendi = bugun(); }
+    }
+    sayilsin = false;
+  } else if(sayilsin && O.mod!=="deneme"){ seviyeGuncelle(ad, ilk); }
   S.stars++; O.yildiz++;
-  kaydet();
-  kutla();
+  kaydet(); kutla();
   setTimeout(()=>{
     const ov = rastgeleSec(OVGULER);
     $("#ovgu").textContent = ov + " ⭐ +1";
     const ac = $("#aciklama");
-    if(!ilk && O.aciklama){ ac.innerHTML = '<span class="emo-k">💡</span>' + O.aciklama; ac.hidden = false; } // sadece kendi ürettiğimiz SVG/emoji
+    if(!ilk && O.aciklama){ ac.innerHTML = '<span class="emo-k">💡</span>' + O.aciklama; ac.hidden = false; }
     else ac.hidden = true;
     const not = $("#ebeveynNot");
-    if(S.settings.parentNotes){ not.hidden = false; not.textContent = "👨‍👩‍👧 Çocuğa sor: " + TURLER[ad].notSoru; }
+    let mesaj = "👨‍👩‍👧 Çocuğa sor: " + TURLER[ad].notSoru;
+    if(tek) mesaj += " 🔁 Bu soruyu daha önce zorlanmıştı. Nasıl düşündüğünü birlikte konuşun.";
+    if(S.settings.parentNotes){ not.hidden = false; not.textContent = mesaj; }
     else not.hidden = true;
     $("#sonucPanel").hidden = false; $("#alan").classList.add("panel-acik");
+    if(O.seviyeArtti){ $("#sonucPanel").insertBefore(el("div","seviye-kutla","🚀 Yeni seviye!"), $("#ovgu").nextSibling); }
     konus(ov);
   }, 600);
 }
@@ -1254,7 +1325,10 @@ function ozetGoster(){
   const k = $("#ebeveynOzet"); k.innerHTML = "";
   if(S.settings.parentNotes){
     const ilkDogru = O.sonuclar.filter(r=>r.ilk).length;
-    k.appendChild(el("div","", `👨‍👩‍👧 Ebeveyn için: ${O.mod==="deneme"?"Deneme: ":""}${O.adet} sorudan ${ilkDogru} tanesi ilk denemede çözüldü. Seviye: ${S.level}/5`));
+    const oynanan = {};
+    O.sonuclar.forEach(r=>{ oynanan[r.tur] = true; });
+    const seviyeMetin = Object.keys(oynanan).map(a=>TURLER[a].ikon + (S.seviye[a]||1)).join(" ");
+    k.appendChild(el("div","", `👨‍👩‍👧 Ebeveyn için: ${O.mod==="deneme"?"Deneme: ":""}${O.adet} sorudan ${ilkDogru} tanesi ilk denemede çözüldü. Seviyeler: ${seviyeMetin}`));
     const tur = {};
     O.sonuclar.forEach(r=>{ tur[r.tur] = tur[r.tur] || {d:0,t:0}; tur[r.tur].t++; if(r.ilk) tur[r.tur].d++; });
     const ist = el("div","istat"); ist.style.marginTop = "8px";
@@ -1332,10 +1406,10 @@ function panelGoster(){
   const ekBtn = el("button","","+5 dk");
   ekBtn.addEventListener("click", ()=>{ S.daily.extraMinutes = (S.daily.extraMinutes||0) + 5; kaydet(); panelGoster(); });
   bugunSatir.appendChild(ekBtn); ayarKutu.appendChild(bugunSatir);
-  const svSatir = el("div","ayar"); svSatir.appendChild(el("span","", `📈 Zorluk seviyesi: ${S.level} / 5`));
+  const svSatir = el("div","ayar"); svSatir.appendChild(el("span","", `📈 Ortalama seviye: ${ortalamaSeviye()} / 5 (her oyun kendi seviyesinde ilerler)`));
   const svb = el("div","buton-sira");
   [["−",-1],["+",1]].forEach(([t,d])=>{ const b = el("button","",t); b.style.minWidth = "64px";
-    b.addEventListener("click", ()=>{ S.level = Math.min(5, Math.max(1, S.level+d)); S.streakRight = 0; S.streakWrong = 0; kaydet(); panelGoster(); }); svb.appendChild(b); });
+    b.addEventListener("click", ()=>{ seviyeTumunuDegistir(d); panelGoster(); }); svb.appendChild(b); });
   svSatir.appendChild(svb); ayarKutu.appendChild(svSatir);
   k.appendChild(ayarKutu);
   // İstatistik
@@ -1346,9 +1420,9 @@ function panelGoster(){
     const s = S.stats[a] || {dogru:0, deneme:0}, y = s.deneme ? Math.round(s.dogru/s.deneme*100) : null;
     izg.appendChild(el("span","",TURLER[a].ikon)); izg.appendChild(el("span","",TURLER[a].ad));
     const bar = el("div","bar"), dol = el("div"); dol.style.width = (y||0) + "%"; bar.appendChild(dol); izg.appendChild(bar);
-    izg.appendChild(el("span","", y===null ? "—" : `%${y} (${s.dogru}/${s.deneme})`));
+    izg.appendChild(el("span","", (y===null ? "—" : `%${y} (${s.dogru}/${s.deneme})`) + ` · Sv${seviyeOku(a)}`));
   });
-  ist.appendChild(izg); ist.appendChild(el("div","kucuk", `⭐ Toplam yıldız: ${S.stars}`));
+  ist.appendChild(izg); ist.appendChild(el("div","kucuk", `⭐ Toplam yıldız: ${S.stars} · 🔁 Tekrar bekleyen soru: ${S.tekrar.length} · Sv: seviye (1-5)`));
   k.appendChild(ist);
   // Haftalık gelişim: son 7 gün
   const hf = el("div","kart-kutu"); hf.appendChild(el("h2","","📅 Son 7 gün"));
@@ -1401,7 +1475,7 @@ function panelGoster(){
    ========================================================= */
 $("#oynaBtn").addEventListener("click", ()=> oturumBaslat(Object.keys(TURLER)));
 $("#bugunBtn").addEventListener("click", bugunGoster);
-$("#planBaslaBtn").addEventListener("click", ()=> oturumBaslat(gunlukPlan()));
+$("#planBaslaBtn").addEventListener("click", ()=> oturumBaslat(gunlukPlan(), "plan"));
 $("#ebeveynBtn").addEventListener("click", kapiGoster);
 $("#evBtn").addEventListener("click", ()=>{ O = null; anaEkranGoster(); });
 $("#sesBtn").addEventListener("click", ()=>{
