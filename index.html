@@ -322,21 +322,95 @@ function varsayilanVeri(){
     seviye:{}, son:{}, artisGunu:{}, tekrar:[]
   };
 }
+function tamSayi(v,min,max,def){
+  v = Number(v);
+  return Number.isInteger(v) && v>=min && v<=max ? v : def;
+}
+function tarihMi(s){ return typeof s==="string" && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+function gecerliAnahtar(k){
+  return typeof k==="string" && /^[a-z]{2,20}$/.test(k) &&
+    k!=="__proto__" && k!=="constructor" && k!=="prototype";
+}
+function temizleAnahtarlar(o){
+  const r = {};
+  for(const k in o){ if(gecerliAnahtar(k)) r[k] = o[k]; }
+  return r;
+}
 function yukle(){
   const d = varsayilanVeri();
   try{
     const o = JSON.parse(localStorage.getItem(ANAHTAR)||"{}")||{};
-    ["stars","level","streakRight","streakWrong"].forEach(k=>{ if(typeof o[k]==="number") d[k]=o[k]; });
-    d.settings = Object.assign(d.settings, o.settings||{});
-    d.daily = Object.assign(d.daily, o.daily||{});
-    d.stats = (o.stats && typeof o.stats==="object") ? o.stats : {};
-    d.gecmis = (o.gecmis && typeof o.gecmis==="object") ? o.gecmis : {};
-    d.seviye = (o.seviye && typeof o.seviye==="object") ? o.seviye : {};
-    d.son = (o.son && typeof o.son==="object") ? o.son : {};
-    d.artisGunu = (o.artisGunu && typeof o.artisGunu==="object") ? o.artisGunu : {};
-    d.tekrar = Array.isArray(o.tekrar) ? o.tekrar : [];
+    if(typeof o!=="object" || o===null || Array.isArray(o)) return d;
+
+    d.stars = tamSayi(o.stars,0,1e6,0);
+    d.level = tamSayi(o.level,1,5,1);
+    d.streakRight = tamSayi(o.streakRight,0,1e6,0);
+    d.streakWrong = tamSayi(o.streakWrong,0,1e6,0);
+
+    const st = (o.settings && typeof o.settings==="object") ? o.settings : {};
+    d.settings.sound = typeof st.sound==="boolean" ? st.sound : true;
+    d.settings.sfx = typeof st.sfx==="boolean" ? st.sfx : true;
+    d.settings.vibrate = typeof st.vibrate==="boolean" ? st.vibrate : true;
+    d.settings.parentNotes = typeof st.parentNotes==="boolean" ? st.parentNotes : true;
+    d.settings.dailyMinutes = [10,15].includes(st.dailyMinutes) ? st.dailyMinutes : 15;
+
+    const dy = (o.daily && typeof o.daily==="object") ? o.daily : {};
+    d.daily.date = tarihMi(dy.date) ? dy.date : "";
+    d.daily.seconds = tamSayi(dy.seconds,0,86400,0);
+    d.daily.extraMinutes = tamSayi(dy.extraMinutes,0,240,0);
+    if(d.daily.extraMinutes % 5 !== 0) d.daily.extraMinutes = 0;
+
+    const stats = temizleAnahtarlar(o.stats||{});
+    d.stats = {};
+    for(const k in stats){
+      const v = stats[k];
+      if(v && typeof v==="object" && !Array.isArray(v)){
+        const a = tamSayi(v.dogru,0,1e6,0), b = tamSayi(v.deneme,0,1e6,0);
+        if(a<=b) d.stats[k] = {dogru:a, deneme:b};
+      }
+    }
+
+    const gec = (o.gecmis && typeof o.gecmis==="object") ? o.gecmis : {};
+    d.gecmis = {};
+    Object.keys(gec).filter(tarihMi).sort().slice(-60).forEach(k=>{ // en yeni 60 gün
+      const v = gec[k];
+      if(v && typeof v==="object" && !Array.isArray(v)){
+        const a = tamSayi(v.t,0,1e5,0), b = tamSayi(v.d,0,1e5,0), c = tamSayi(v.sn,0,86400,0);
+        if(b<=a) d.gecmis[k] = {t:a, d:b, sn:c};
+      }
+    });
+
+    const sev = temizleAnahtarlar(o.seviye||{});
+    d.seviye = {};
+    for(const k in sev) d.seviye[k] = tamSayi(sev[k],1,5,1);
+
+    const son = temizleAnahtarlar(o.son||{});
+    d.son = {};
+    for(const k in son){
+      const v = son[k];
+      if(Array.isArray(v) && v.length<=5 && v.every(x=>typeof x==="boolean"))
+        d.son[k] = v.slice(0,5);
+    }
+
+    const ag = temizleAnahtarlar(o.artisGunu||{});
+    d.artisGunu = {};
+    for(const k in ag) d.artisGunu[k] = tarihMi(ag[k]) ? ag[k] : "";
+
+    const tek = Array.isArray(o.tekrar) ? o.tekrar : [];
+    d.tekrar = [];
+    for(const x of tek){
+      if(!x || typeof x!=="object" || !gecerliAnahtar(x.tur)) continue;
+      if(!tarihMi(x.eklendi)) continue;
+      const sv = tamSayi(x.sv,1,5,1);
+      const seed = tamSayi(x.seed,1,4294967295,0);
+      if(!seed) continue; // geçersiz tohumlu öğe atılır
+      const dogru = tamSayi(x.dogruSayisi,0,10,0);
+      const kez = tamSayi(x.kez,0,1000,0);
+      const sd = tarihMi(x.sonDogru) ? x.sonDogru : undefined;
+      d.tekrar.push({tur:x.tur, sv, seed, eklendi:x.eklendi, dogruSayisi:dogru, kez, ...(sd?{sonDogru:sd}:{})});
+      if(d.tekrar.length>=30) break;
+    }
   }catch(e){}
-  d.level = Math.min(5, Math.max(1, d.level|0 || 1));
   return d;
 }
 function kaydet(){ try{ localStorage.setItem(ANAHTAR, JSON.stringify(S)); }catch(e){} }
@@ -361,7 +435,11 @@ function gecmisGun(){
 function bugun(){ return bugunTarih(); } // yerel tarih (UTC değil)
 
 function seviyeHazirla(tur){
-  if(!(tur in S.seviye)) S.seviye[tur] = Math.min(3, Math.max(1, S.level|0 || 1));
+  if(!gecerliAnahtar(tur) || !(tur in TURLER)) return;
+  const def = Math.min(3, tamSayi(S.level,1,5,1)); // eski kayıtlardan en fazla 3. seviyeyle başla
+  if(typeof S.seviye[tur]!=="number" || !Number.isInteger(S.seviye[tur]))
+    S.seviye[tur] = def;
+  S.seviye[tur] = tamSayi(S.seviye[tur],1,5,def);
   if(!Array.isArray(S.son[tur])) S.son[tur] = [];
   if(typeof S.artisGunu[tur]!=="string") S.artisGunu[tur] = "";
 }
@@ -394,9 +472,12 @@ function tekrarEkle(tur, sv, seed){
 }
 function tekrarSec(maks, mod, havuz){
   const simdi = bugun();
-  let liste = S.tekrar.filter(x=>x.eklendi !== simdi);
-  if(mod==="plan") liste = liste.filter(x=>havuz.includes(x.tur));
-  return liste.slice(0, maks);
+  let liste = S.tekrar.filter(x=>
+    x && gecerliAnahtar(x.tur) && x.tur in TURLER && x.eklendi !== simdi
+  );
+  if(mod==="plan" && Array.isArray(havuz))
+    liste = liste.filter(x=>havuz.includes(x.tur));
+  return liste.slice(0, maks|0);
 }
 
 
